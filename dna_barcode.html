@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>DNA Barcoding — Interactive Simulator</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    margin: 18px;
+    background: #f6f8fb;
+    color: #111;
+  }
+  h1 { margin: 0 0 6px 0; font-size: 22px; }
+  .row { display: flex; gap: 12px; align-items: center; margin: 10px 0; flex-wrap:wrap; }
+  label { font-weight: 600; font-size: 13px; }
+  input[type="text"], input[type="number"], select { padding: 6px 8px; border-radius: 6px; border: 1px solid #cfd8e3; min-width: 160px; }
+  button { padding: 8px 12px; border-radius: 8px; border: none; cursor: pointer; background:#2b6ef6; color:white; font-weight:600; }
+  #controls { background: white; padding: 12px; border-radius: 10px; box-shadow: 0 6px 24px rgba(20,40,80,0.06); max-width: 980px;}
+  #canvasContainer { margin-top: 12px; background: #fff; padding: 12px; border-radius: 10px; max-width: 980px; }
+  canvas { width: 100%; height: 180px; border-radius:8px; background: #0f1724; display:block; }
+  .small { font-size:12px; color:#444; }
+  .mapping { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .mapping input { width:70px; }
+  .status { margin-top:10px; font-weight:600; }
+  .legend { display:flex; gap:10px; margin-top:8px; flex-wrap:wrap; }
+  .legend .item { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .sw { width:18px; height:12px; display:inline-block; border-radius:3px; border:1px solid rgba(0,0,0,0.2);}
+  footer { margin-top:18px; color:#666; font-size:12px; }
+  @media (max-width:640px){ .row{flex-direction:column; align-items:stretch} }
+</style>
+</head>
+<body>
+  <h1>DNA Barcoding — Interactive Simulator</h1>
+  <div id="controls">
+    <div class="row">
+      <div style="flex:1;min-width:260px;">
+        <label>Input text / species name</label><br>
+        <input id="inputText" type="text" value="Panthera tigris" />
+      </div>
+
+      <div style="min-width:220px;">
+        <label>Mapping mode</label><br>
+        <select id="preset">
+          <option value="default">Default mapping (A:00,C:01,G:10,T:11)</option>
+          <option value="example">Example (A:11,C:00,G:01,T:10)</option>
+          <option value="custom">Custom (use inputs)</option>
+        </select>
+      </div>
+
+      <div style="min-width:220px;">
+        <label>Action</label><br>
+        <button id="encodeBtn">Generate Barcode</button>
+        <button id="decodeBtn" style="background:#14a44d;margin-left:6px;">Decode</button>
+        <button id="verifyBtn" style="background:#a25bd4;margin-left:6px;">Verify / Save</button>
+        <button id="resimBtn" style="background:#f59e0b;margin-left:6px;">Re-simulate</button>
+      </div>
+    </div>
+
+    <div class="row small">
+      <div>
+        <label>Base → 2-bit code (choose unique 2-bit values)</label>
+        <div class="mapping">
+          <div>A: <input id="mapA" type="text" value="00" maxlength="2" /></div>
+          <div>C: <input id="mapC" type="text" value="01" maxlength="2" /></div>
+          <div>G: <input id="mapG" type="text" value="10" maxlength="2" /></div>
+          <div>T: <input id="mapT" type="text" value="11" maxlength="2" /></div>
+        </div>
+        <div class="small">Valid codes: 00,01,10,11 (each base must have a distinct code).</div>
+      </div>
+
+      <div style="min-width:220px;">
+        <label>Visualization options</label><br>
+        <div class="small">Bar width scale:</div>
+        <input id="barScale" type="number" value="1" min="0.2" step="0.1" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div style="flex:1">
+        <label>Current sequence hash / ID</label><br>
+        <input id="seqId" type="text" readonly />
+      </div>
+      <div style="min-width:220px;">
+        <label>Saved barcodes (local)</label><br>
+        <select id="savedList" size="3" style="width:100%;"></select>
+      </div>
+    </div>
+
+    <div class="status" id="status">Status: Ready</div>
+    <div class="legend">
+      <div class="item"><span class="sw" style="background:#e11d48"></span> A</div>
+      <div class="item"><span class="sw" style="background:#16a34a"></span> C</div>
+      <div class="item"><span class="sw" style="background:#facc15"></span> G</div>
+      <div class="item"><span class="sw" style="background:#3b82f6"></span> T</div>
+    </div>
+  </div>
+
+  <div id="canvasContainer">
+    <canvas id="barcodeCanvas" width="900" height="180"></canvas>
+    <div class="small" style="margin-top:8px;">Tip: change mapping or input and press <strong>Generate Barcode</strong>. Press <strong>Verify / Save</strong> to store this ID in your browser.</div>
+  </div>
+
+  <footer>
+    Built to match EOB Tutorial Model T06 — DNA Barcoding (Interactive). Works offline in browser. Saved barcodes are stored locally in your browser's localStorage.
+  </footer>
+
+<script>
+  // Colors: A:red, C:green, G:yellow, T:blue (fixed)
+  const COLORS = { A: '#e11d48', C: '#16a34a', G: '#facc15', T: '#3b82f6' };
+  const canvas = document.getElementById('barcodeCanvas');
+  const ctx = canvas.getContext('2d');
+  const inputText = document.getElementById('inputText');
+  const mapA = document.getElementById('mapA');
+  const mapC = document.getElementById('mapC');
+  const mapG = document.getElementById('mapG');
+  const mapT = document.getElementById('mapT');
+  const encodeBtn = document.getElementById('encodeBtn');
+  const decodeBtn = document.getElementById('decodeBtn');
+  const verifyBtn = document.getElementById('verifyBtn');
+  const resimBtn = document.getElementById('resimBtn');
+  const seqId = document.getElementById('seqId');
+  const status = document.getElementById('status');
+  const savedList = document.getElementById('savedList');
+  const preset = document.getElementById('preset');
+  const barScale = document.getElementById('barScale');
+
+  function setStatus(s, ok=true){
+    status.textContent = 'Status: ' + s;
+    status.style.color = ok ? '#0b3' : '#b00';
+  }
+
+  function validateMappings(m){
+    const allowed = ['00','01','10','11'];
+    const vals = [m.A, m.C, m.G, m.T];
+    for(const v of vals) if(!allowed.includes(v)) return false;
+    const uniq = new Set(vals);
+    return uniq.size === 4;
+  }
+
+  function getMappings(){
+    return { A: mapA.value.trim(), C: mapC.value.trim(), G: mapG.value.trim(), T: mapT.value.trim() };
+  }
+
+  function presetSelect(){
+    const v = preset.value;
+    if(v === 'default'){ mapA.value = '00'; mapC.value='01'; mapG.value='10'; mapT.value='11'; }
+    if(v === 'example'){ mapA.value = '11'; mapC.value='00'; mapG.value='01'; mapT.value='10'; }
+    if(v === 'custom'){ /* keep current */ }
+  }
+  preset.addEventListener('change', presetSelect);
+
+  function textToBinary(str){
+    // convert to UTF-8 bytes then to binary string
+    const encoder = new TextEncoder();
+    const bytes = encoder.encode(str);
+    let bin = '';
+    for(const b of bytes){
+      let s = b.toString(2);
+      while(s.length < 8) s = '0'+s;
+      bin += s;
+    }
+    return bin;
+  }
+
+  function binaryToText(bin){
+    // read as 8-bit bytes
+    if(bin.length % 8 !== 0) {
+      throw new Error('Binary length is not a multiple of 8.');
+    }
+    const bytes = [];
+    for(let i=0;i<bin.length;i+=8){
+      bytes.push(parseInt(bin.slice(i,i+8),2));
+    }
+    const decoder = new TextDecoder();
+    return decoder.decode(new Uint8Array(bytes));
+  }
+
+  function binaryToBases(bin, mappings){
+    // chunk binary into 2-bit groups -> map to base by *inverting* mapping
+    // First build inverse: code -> base
+    const inv = {};
+    for(const b of ['A','C','G','T']) inv[mappings[b]] = b;
+    // pad if needed
+    if(bin.length % 2 !== 0) bin += '0';
+    let bases = '';
+    for(let i=0;i<bin.length;i+=2){
+      const code = bin.slice(i,i+2);
+      const base = inv[code] || '?';
+      bases += base;
+    }
+    return bases;
+  }
+
+  function basesToBinary(bases, mappings){
+    let bin = '';
+    for(const ch of bases){
+      if(!mappings[ch]) throw new Error('Unknown base in sequence: '+ch);
+      bin += mappings[ch];
+    }
+    return bin;
+  }
+
+  function drawBarcode(bases){
+    // paint vertical bars
+    const w = canvas.width = Math.min(900, Math.max(400, (bases.length * Math.max(2, parseFloat(barScale.value) || 1))));
+    const h = canvas.height = 180;
+    ctx.clearRect(0,0,w,h);
+    if(bases.length === 0) return;
+    const barW = w / bases.length;
+    for(let i=0;i<bases.length;i++){
+      const b = bases[i];
+      ctx.fillStyle = COLORS[b] || '#ccc';
+      ctx.fillRect(i*barW, 0, Math.ceil(barW)+1, h);
+    }
+    // overlay fine grid lines
+    ctx.globalAlpha = 0.06;
+    ctx.fillStyle = '#000';
+    for(let i=0;i<10;i++){
+      ctx.fillRect(0, (i/10)*h, w, 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function simpleHash(s){
+    // FNV-1a 32-bit hash => hex id
+    let h = 0x811c9dc5;
+    for(let i=0;i<s.length;i++){
+      h ^= s.charCodeAt(i);
+      h += (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24);
+    }
+    // convert to 8-hex
+    return (h >>> 0).toString(16).padStart(8,'0');
+  }
+
+  function loadSaved(){
+    const raw = localStorage.getItem('dna_barcodes_v1');
+    const arr = raw ? JSON.parse(raw) : [];
+    savedList.innerHTML = '';
+    for(const item of arr){
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = item.id + ' — ' + (item.label || item.input || 'no label');
+      savedList.appendChild(opt);
+    }
+  }
+
+  function saveCurrent(id, input, bases, mappings){
+    const raw = localStorage.getItem('dna_barcodes_v1');
+    const arr = raw ? JSON.parse(raw) : [];
+    arr.unshift({ id, time: Date.now(), input, bases, mappings });
+    // keep last 40
+    while(arr.length > 40) arr.pop();
+    localStorage.setItem('dna_barcodes_v1', JSON.stringify(arr));
+    loadSaved();
+  }
+
+  // main features
+  let lastBases = '';
+
+  encodeBtn.addEventListener('click', ()=>{
+    try{
+      const mappings = getMappings();
+      if(!validateMappings(mappings)){ setStatus('Invalid mapping. Use four distinct 2-bit codes (00,01,10,11).', false); return; }
+      const text = inputText.value || '';
+      const bin = textToBinary(text);
+      const bases = binaryToBases(bin, mappings);
+      lastBases = bases;
+      drawBarcode(bases);
+      const id = simpleHash(bases + '|' + JSON.stringify(mappings));
+      seqId.value = id;
+      setStatus('Barcode generated (length '+bases.length+' bases).');
+    }catch(e){
+      setStatus('Error: '+e.message, false);
+    }
+  });
+
+  decodeBtn.addEventListener('click', ()=>{
+    try{
+      if(!lastBases) { setStatus('No barcode to decode. Generate first.', false); return; }
+      const mappings = getMappings();
+      if(!validateMappings(mappings)){ setStatus('Invalid mapping. Use four distinct 2-bit codes (00,01,10,11).', false); return; }
+      const bin = basesToBinary(lastBases, mappings);
+      // trim padded zeros at end to make length multiple of 8
+      let trimmed = bin;
+      // if length not multiple of 8, remove trailing zeros until divisible
+      while(trimmed.length % 8 !== 0 && trimmed.endsWith('0')) trimmed = trimmed.slice(0,-1);
+      const text = binaryToText(trimmed);
+      setStatus('Decoded text: "'+text+'"');
+      alert('Decoded text: ' + text);
+    }catch(e){
+      setStatus('Decode error: '+e.message, false);
+    }
+  });
+
+  verifyBtn.addEventListener('click', ()=>{
+    try{
+      if(!lastBases){ setStatus('No generated barcode to verify.', false); return; }
+      const mappings = getMappings();
+      if(!validateMappings(mappings)){ setStatus('Invalid mapping. Use four distinct 2-bit codes (00,01,10,11).', false); return; }
+      const id = simpleHash(lastBases + '|' + JSON.stringify(mappings));
+      seqId.value = id;
+      // check saved
+      const raw = localStorage.getItem('dna_barcodes_v1');
+      const arr = raw ? JSON.parse(raw) : [];
+      const found = arr.find(x=>x.id === id);
+      if(found){
+        setStatus('Barcode already exists in local storage (ID: '+id+').');
+        alert('This barcode ID already saved earlier.');
+      } else {
+        saveCurrent(id, inputText.value, lastBases, mappings);
+        setStatus('Barcode verified and saved locally. ID: '+id);
+      }
+    }catch(e){
+      setStatus('Verify error: '+e.message, false);
+    }
+  });
+
+  resimBtn.addEventListener('click', ()=>{
+    // randomize mapping (permutation of four codes)
+    const codes = ['00','01','10','11'];
+    for(let i=codes.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [codes[i],codes[j]]=[codes[j],codes[i]]; }
+    mapA.value = codes[0]; mapC.value=codes[1]; mapG.value=codes[2]; mapT.value=codes[3];
+    setStatus('Mappings re-simulated (random). Press Generate.');
+  });
+
+  savedList.addEventListener('dblclick', ()=>{
+    const id = savedList.value;
+    if(!id) return;
+    const arr = JSON.parse(localStorage.getItem('dna_barcodes_v1')||'[]');
+    const it = arr.find(x=>x.id===id);
+    if(it){
+      // load mapping + show
+      mapA.value = it.mappings.A; mapC.value = it.mappings.C; mapG.value = it.mappings.G; mapT.value = it.mappings.T;
+      lastBases = it.bases;
+      drawBarcode(it.bases);
+      seqId.value = it.id;
+      setStatus('Loaded saved barcode ID: '+it.id);
+    }
+  });
+
+  // init
+  presetSelect();
+  loadSaved();
+  setStatus('Ready — change mapping or input and press Generate.');
+  // draw an initial demo
+  encodeBtn.click();
+</script>
+</body>
+</html>
